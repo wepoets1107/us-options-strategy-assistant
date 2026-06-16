@@ -1,0 +1,393 @@
+const $ = (id) => document.getElementById(id);
+
+let currentDirection = "bullish";
+let currentDays = 30;
+let currentSymbol = "AAPL";
+let lastPayload = null;
+
+function fmt(value, digits = 0) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "--";
+  return Number(value).toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits });
+}
+
+function money(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "--";
+  const sign = Number(value) > 0 ? "+" : Number(value) < 0 ? "-" : "";
+  return `${sign}$${fmt(Math.abs(Number(value)), 0)}`;
+}
+
+function setLog(message) {
+  $("log").textContent = message;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function inlineMarkdown(value) {
+  return escapeHtml(value)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+}
+
+function renderMarkdown(markdown) {
+  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const html = [];
+  let listType = null;
+  const closeList = () => {
+    if (listType) {
+      html.push(`</${listType}>`);
+      listType = null;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      closeList();
+      const level = Math.min(heading[1].length + 2, 5);
+      html.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+      continue;
+    }
+    if (/^---+$/.test(line)) {
+      closeList();
+      html.push("<hr>");
+      continue;
+    }
+    const bullet = line.match(/^[-*]\s+(.+)$/);
+    if (bullet) {
+      if (listType !== "ul") {
+        closeList();
+        html.push("<ul>");
+        listType = "ul";
+      }
+      html.push(`<li>${inlineMarkdown(bullet[1])}</li>`);
+      continue;
+    }
+    const numbered = line.match(/^\d+\.\s+(.+)$/);
+    if (numbered) {
+      if (listType !== "ol") {
+        closeList();
+        html.push("<ol>");
+        listType = "ol";
+      }
+      html.push(`<li>${inlineMarkdown(numbered[1])}</li>`);
+      continue;
+    }
+    closeList();
+    html.push(`<p>${inlineMarkdown(line)}</p>`);
+  }
+  closeList();
+  return html.join("");
+}
+
+function setModelStatus(config, message = "") {
+  const configured = Boolean(config?.configured);
+  $("modelStatus").textContent = configured ? `模型状态：已配置 ${config.model || ""}` : "模型状态：未配置";
+  $("modelHint").textContent = message || (configured
+    ? `复杂需求会使用本地模型配置，API Key：${config.api_key_masked || "已保存"}`
+    : "复杂需求需要先填写模型名称和 API Key；快捷观点不受影响。");
+  if (config?.base_url) $("llmBaseUrl").value = config.base_url;
+  if (config?.model) $("llmModel").value = config.model;
+  $("llmApiKey").placeholder = config?.api_key_masked ? `已保存：${config.api_key_masked}` : "只保存在本地 .env";
+}
+
+async function errorMessage(response) {
+  try {
+    const payload = await response.json();
+    return payload.detail || JSON.stringify(payload);
+  } catch (error) {
+    return await response.text();
+  }
+}
+
+async function loadModelConfig() {
+  try {
+    const response = await fetch("/api/llm/config");
+    if (!response.ok) throw new Error(await errorMessage(response));
+    setModelStatus(await response.json());
+  } catch (error) {
+    setModelStatus({ configured: false }, `模型状态读取失败：${error.message}`);
+  }
+}
+
+function modelPayload() {
+  return {
+    base_url: $("llmBaseUrl").value.trim(),
+    model: $("llmModel").value.trim(),
+    api_key: $("llmApiKey").value.trim(),
+  };
+}
+
+async function testModelConfig() {
+  $("testModelBtn").disabled = true;
+  setLog("正在测试模型连接...");
+  try {
+    const response = await fetch("/api/llm/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(modelPayload()),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response));
+    const data = await response.json();
+    setLog(data.message || "模型连接正常。");
+    $("modelHint").textContent = data.message || "模型连接正常。";
+  } catch (error) {
+    setLog(`模型测试失败：${error.message}`);
+    $("modelHint").textContent = `模型测试失败：${error.message}`;
+  } finally {
+    $("testModelBtn").disabled = false;
+  }
+}
+
+async function saveModelConfig() {
+  $("saveModelBtn").disabled = true;
+  setLog("正在保存模型配置到本地...");
+  try {
+    const response = await fetch("/api/llm/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(modelPayload()),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response));
+    const data = await response.json();
+    $("llmApiKey").value = "";
+    setModelStatus(data, data.message || "模型配置已保存。");
+    setLog(data.message || "模型配置已保存。");
+  } catch (error) {
+    setLog(`模型配置保存失败：${error.message}`);
+    $("modelHint").textContent = `模型配置保存失败：${error.message}`;
+  } finally {
+    $("saveModelBtn").disabled = false;
+  }
+}
+
+function setupSegments() {
+  $("directionGroup").addEventListener("click", (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    $("directionGroup").querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.target));
+    currentDirection = event.target.dataset.direction;
+  });
+  $("horizonGroup").addEventListener("click", (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    $("horizonGroup").querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.target));
+    currentDays = Number(event.target.dataset.days || 30);
+  });
+}
+
+async function loadSymbols() {
+  const response = await fetch("/api/symbols");
+  const data = await response.json();
+  $("symbolChips").innerHTML = data.symbols.slice(0, 30).map((symbol) => `<button class="chip${symbol === currentSymbol ? " active" : ""}" type="button" data-symbol="${symbol}">${symbol}</button>`).join("");
+  $("symbolChips").addEventListener("click", async (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    currentSymbol = event.target.dataset.symbol;
+    $("symbolInput").value = currentSymbol;
+    $("symbolChips").querySelectorAll("button").forEach((button) => button.classList.toggle("active", button.dataset.symbol === currentSymbol));
+    await refreshSpot();
+    await generate(true, true);
+  });
+}
+
+function quickText() {
+  const directionMap = { bullish: "看涨", bearish: "看跌", range: "看横盘" };
+  const horizonMap = { 7: "未来一周", 30: "未来一个月", 90: "未来三个月" };
+  return `我${directionMap[currentDirection]}${currentSymbol}，时间范围是${horizonMap[currentDays] || "未来一个月"}。`;
+}
+
+async function refreshSpot() {
+  try {
+    const response = await fetch(`/api/spot?symbol=${encodeURIComponent(currentSymbol)}`);
+    if (!response.ok) throw new Error(await errorMessage(response));
+    const data = await response.json();
+    $("spot").textContent = `${data.symbol} $${fmt(data.spot, 2)}`;
+    $("dataSource").textContent = data.data_source || "yfinance";
+    if (!$("updatedAt").textContent || $("updatedAt").textContent === "尚未生成") {
+      $("updatedAt").textContent = new Date(data.updated_at).toLocaleString();
+    }
+  } catch (error) {
+    $("spot").textContent = `${currentSymbol} --`;
+    setLog(`现价读取失败：${error.message}`);
+  }
+}
+
+async function generate(useQuick = false, silent = false) {
+  currentSymbol = $("symbolInput").value.trim().toUpperCase() || "AAPL";
+  $("symbolInput").value = currentSymbol;
+  const text = useQuick ? quickText() : $("promptInput").value.trim();
+  const payload = {
+    text,
+    quick: useQuick ? { direction: currentDirection, horizon_days: currentDays } : null,
+    symbol: currentSymbol,
+  };
+  lastPayload = payload;
+  if (!silent) setLog("正在读取美股期权链并生成策略...");
+  $("generateBtn").disabled = true;
+  $("quickBtn").disabled = true;
+  $("loadSymbolBtn").disabled = true;
+  try {
+    const response = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error(await errorMessage(response));
+    const data = await response.json();
+    render(data);
+    setLog(`${silent ? "默认策略已生成" : "策略已生成"}：${data.strategy.strategy_name}`);
+  } catch (error) {
+    setLog(`生成失败：${error.message}`);
+  } finally {
+    $("generateBtn").disabled = false;
+    $("quickBtn").disabled = false;
+    $("loadSymbolBtn").disabled = false;
+  }
+}
+
+function render(data) {
+  currentSymbol = data.market_meta.symbol || currentSymbol;
+  $("symbolInput").value = currentSymbol;
+  $("symbolChips").querySelectorAll("button").forEach((button) => button.classList.toggle("active", button.dataset.symbol === currentSymbol));
+  $("spot").textContent = `${currentSymbol} $${fmt(data.market_meta.spot, 2)}`;
+  $("dataSource").textContent = data.market_meta.data_source || "yfinance";
+  $("updatedAt").textContent = new Date(data.market_meta.updated_at).toLocaleString();
+  $("llmBadge").textContent = data.market_meta.llm_enabled ? "LLM解析" : "规则解析";
+  renderIntent(data.intent);
+  renderMarket(data.market_view);
+  renderStrategy(data.strategy);
+  $("explanation").innerHTML = renderMarkdown(data.explanation);
+  $("riskList").innerHTML = data.strategy.risk_notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("");
+}
+
+function renderIntent(intent) {
+  const labels = { bullish: "看涨", bearish: "看跌", range: "横盘/区间", volatile: "大波动", unknown: "未识别" };
+  const riskLabels = { beginner: "新手", moderate: "中等", advanced: "高级" };
+  const rangeText = intent.target_range?.lower && intent.target_range?.upper ? `$${fmt(intent.target_range.lower, 2)} - $${fmt(intent.target_range.upper, 2)}` : "--";
+  $("intentBox").innerHTML = [
+    ["标的", intent.symbol],
+    ["方向", labels[intent.direction] || intent.direction],
+    ["时间范围", `${intent.horizon_days} 天`],
+    ["目标价", intent.target_price ? `$${fmt(intent.target_price, 2)}` : "--"],
+    ["目标区间", rangeText],
+    ["目标涨跌", intent.target_move_usd ? `$${fmt(intent.target_move_usd, 2)}` : "--"],
+    ["资金规模", intent.capital_usd ? `$${fmt(intent.capital_usd, 0)}` : "--"],
+    ["持仓股数", intent.position_shares ? `${fmt(intent.position_shares, 0)} 股` : "--"],
+    ["持仓均价", intent.position_avg_cost ? `$${fmt(intent.position_avg_cost, 2)}` : "--"],
+    ["保护意图", intent.hedge_intent ? "是" : "否"],
+    ["风险偏好", riskLabels[intent.risk_profile] || intent.risk_profile],
+  ].map(([key, value]) => `<div><span>${key}</span><strong>${value}</strong></div>`).join("");
+}
+
+function renderMarket(view) {
+  const features = view.features;
+  const rows = [
+    `选择到期：${features.selected_expiry_label}，约 ${fmt(features.selected_expiry_days, 1)} 天`,
+    `ATM IV：${features.atm_iv ? fmt(features.atm_iv, 1) + "%" : "--"}；25D Skew：${features.skew_25d ? fmt(features.skew_25d, 2) : "--"}`,
+    `OI PCR：${features.pcr_oi ? fmt(features.pcr_oi, 2) : "--"}；成交量 PCR：${features.pcr_volume ? fmt(features.pcr_volume, 2) : "--"}`,
+    `<span class="brief-title">判断依据</span>`,
+    ...(view.diagnostics || view.reasons || []),
+  ];
+  $("marketBox").innerHTML = rows.map((row) => `<div>${row}</div>`).join("");
+}
+
+function renderStrategy(strategy) {
+  $("strategyName").textContent = `策略建议：${strategy.strategy_name}`;
+  $("strategyMeta").textContent = `${strategy.symbol} · ${strategy.expiry_label}`;
+  $("legsTable").innerHTML = [
+    `<div class="leg-row header"><span>方向</span><span>合约</span><span>数量</span><span>行权价</span><span>价格</span><span>IV</span><span>Delta</span><span>OI/Vol</span></div>`,
+    ...strategy.legs.map((legItem) => {
+      const badge = legItem.side === "buy" ? "badge-buy" : "badge-sell";
+      return `<div class="leg-row">
+        <span class="${badge}">${legItem.side.toUpperCase()}</span>
+        <strong>${escapeHtml(legItem.contract_symbol)}</strong>
+        <span>${fmt(legItem.quantity, 0)} 张</span>
+        <span>$${fmt(legItem.strike, 2)}</span>
+        <span>$${fmt(legItem.price_usd, 2)} · ${legItem.price_source}</span>
+        <span>${fmt(legItem.iv, 1)}%</span>
+        <span>${fmt(legItem.delta, 2)}</span>
+        <span>${fmt(legItem.open_interest, 0)} / ${fmt(legItem.volume, 0)}</span>
+      </div>`;
+    }),
+  ].join("");
+  const payoff = strategy.payoff;
+  $("metrics").innerHTML = [
+    ["净权利金", `${money(strategy.premium.net_premium_usd)} · ${strategy.premium.net_premium_type}`],
+    ["估算最大亏损", money(payoff.estimated_min_pnl_usd)],
+    ["估算最大收益", money(payoff.estimated_max_pnl_usd)],
+    ["目标价收益", payoff.target_pnl_usd === null ? "--" : money(payoff.target_pnl_usd)],
+    ["资金判断", strategy.position_sizing?.message || "--"],
+  ].map(([key, value]) => `<article><span>${key}</span><strong>${value}</strong></article>`).join("");
+  renderPayoff(payoff);
+}
+
+function renderPayoff(payoff) {
+  const points = payoff.points || [];
+  if (!points.length) {
+    $("payoffChart").innerHTML = "";
+    return;
+  }
+  const width = 760;
+  const height = 330;
+  const pad = { left: 68, right: 24, top: 22, bottom: 58 };
+  const minX = Math.min(...points.map((p) => p.price));
+  const maxX = Math.max(...points.map((p) => p.price));
+  const minY = Math.min(...points.map((p) => p.pnl), 0);
+  const maxY = Math.max(...points.map((p) => p.pnl), 0);
+  const x = (value) => pad.left + ((value - minX) / (maxX - minX || 1)) * (width - pad.left - pad.right);
+  const y = (value) => height - pad.bottom - ((value - minY) / (maxY - minY || 1)) * (height - pad.top - pad.bottom);
+  const path = points.map((p, i) => `${i ? "L" : "M"} ${x(p.price).toFixed(1)} ${y(p.pnl).toFixed(1)}`).join(" ");
+  const zeroY = y(0);
+  const spotX = x(payoff.markers.spot);
+  const targetX = payoff.markers.target ? x(payoff.markers.target) : null;
+  const breakevens = (payoff.markers.breakevens || []).map((price, index) => {
+    const labelY = height - (index % 2 === 0 ? 28 : 12);
+    return `<line class="marker-breakeven" x1="${x(price)}" y1="${pad.top}" x2="${x(price)}" y2="${height - pad.bottom}" />
+      <circle cx="${x(price)}" cy="${zeroY}" r="4" fill="#f7f0dd"><title>Breakeven ${fmt(price, 2)}</title></circle>
+      <text class="chart-text strong" x="${x(price) + 5}" y="${labelY}">BE $${fmt(price, 2)}</text>`;
+  }).join("");
+  $("payoffChart").innerHTML = `<svg class="payoff-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Payoff chart">
+    <line class="grid-line" x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" />
+    <line class="grid-line" x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" />
+    <line class="zero-line" x1="${pad.left}" y1="${zeroY}" x2="${width - pad.right}" y2="${zeroY}" />
+    <path class="payoff-line" d="${path}" />
+    <line class="marker-spot" x1="${spotX}" y1="${pad.top}" x2="${spotX}" y2="${height - pad.bottom}" />
+    ${targetX ? `<line class="marker-target" x1="${targetX}" y1="${pad.top}" x2="${targetX}" y2="${height - pad.bottom}" />` : ""}
+    ${breakevens}
+    <text class="chart-text" x="${pad.left}" y="${height - 12}">$${fmt(minX, 2)}</text>
+    <text class="chart-text" x="${width - pad.right - 76}" y="${height - 12}">$${fmt(maxX, 2)}</text>
+    <text class="chart-text strong" x="${spotX + 4}" y="30">Spot $${fmt(payoff.markers.spot, 2)}</text>
+    ${targetX ? `<text class="chart-text strong" x="${targetX + 4}" y="48">Target $${fmt(payoff.markers.target, 2)}</text>` : ""}
+    <text class="chart-text" x="8" y="${y(maxY) + 4}">${money(maxY)}</text>
+    <text class="chart-text strong" x="8" y="${zeroY - 6}">$0</text>
+    <text class="chart-text" x="8" y="${y(minY) + 4}">${money(minY)}</text>
+  </svg>`;
+}
+
+setupSegments();
+$("quickBtn").addEventListener("click", () => generate(true));
+$("generateBtn").addEventListener("click", () => generate(false));
+$("loadSymbolBtn").addEventListener("click", async () => {
+  currentSymbol = $("symbolInput").value.trim().toUpperCase() || "AAPL";
+  await refreshSpot();
+  await generate(true, true);
+});
+$("symbolInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("loadSymbolBtn").click();
+});
+$("testModelBtn").addEventListener("click", testModelConfig);
+$("saveModelBtn").addEventListener("click", saveModelConfig);
+
+loadSymbols();
+loadModelConfig();
+refreshSpot();
+generate(true, true);
