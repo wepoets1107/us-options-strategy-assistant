@@ -20,7 +20,7 @@ STOCK_WATCHLIST = [
     "COST", "HD", "ORCL", "NFLX", "PG",
 ]
 
-ETF_WATCHLIST = ["SPY", "QQQ", "IWM", "DIA", "TLT", "GLD", "XLF", "XLE", "XLK", "SMH"]
+ETF_WATCHLIST = ["SPY", "QQQ", "IWM", "DIA", "TLT", "GLD", "XLF", "XLE", "XLK", "SMH", "IBIT"]
 SYMBOL_ALIASES = {"BRK.B": "BRK-B", "BRK/B": "BRK-B"}
 
 

@@ -2,9 +2,9 @@
 
 **US Options Strategy Assistant**
 
-一个本地优先的美股期权策略助手。P0 版本先用免注册的公开数据源 `yfinance` 验证 AAPL 逻辑，并预留美股市值前 20 股票和 10 支主流指数/行业 ETF 白名单。
+一个本地优先的美股期权策略助手。P0 版本先验证 AAPL 逻辑，并预留美股市值前 20 股票和 11 支主流指数/行业 ETF 白名单。
 
-A local-first US options strategy assistant. The P0 version uses the no-registration public data source `yfinance` to validate the AAPL workflow, with a watchlist for top US stocks and major ETFs.
+A local-first US options strategy assistant. The P0 version validates the AAPL workflow first, with a watchlist for top US stocks and major ETFs.
 
 > 本项目用于研究和教育，不构成投资建议。不连接券商交易 API，不自动下单。
 >
@@ -16,7 +16,7 @@ A local-first US options strategy assistant. The P0 version uses the no-registra
 - 黑金金融风 UI
 - 股票代码输入，当前限制白名单标的
 - AAPL 优先验证
-- yfinance 股票现价与期权链
+- 股票现价与期权链
 - BSM 自算 Greeks
 - 美股期权 100 股乘数 Payoff
 - 快捷观点和复杂需求
@@ -37,13 +37,13 @@ COST, HD, ORCL, NFLX, PG
 ETFs:
 
 ```text
-SPY, QQQ, IWM, DIA, TLT, GLD, XLF, XLE, XLK, SMH
+SPY, QQQ, IWM, DIA, TLT, GLD, XLF, XLE, XLK, SMH, IBIT
 ```
 
 ## 安装 / Install
 
 ```powershell
-git clone https://github.com/your-name/us-options-strategy-assistant.git
+git clone https://github.com/wepoets1107/us-options-strategy-assistant.git
 cd us-options-strategy-assistant
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -94,11 +94,57 @@ Configure in the bottom status panel:
 
 The config is saved to local `.env`, which is ignored by git.
 
-## 数据源说明 / Data Source Notes
+也可以手动复制配置文件：
 
-P0 使用 `yfinance`，优点是免注册、易上手；缺点是公开数据源可能延迟、缺字段或被限流。后续可增加 NASDAQ/freeoptionschain 作为 OI/Volume 增强源。
+You can also create the local config manually:
 
-P0 uses `yfinance`. It is easy and requires no registration, but public data can be delayed, incomplete, or rate-limited. Future versions may add NASDAQ/freeoptionschain as an OI/Volume enhancement source.
+```powershell
+copy .env.example .env
+```
+
+然后填写：
+
+Then fill in:
+
+```text
+LLM_BASE_URL=https://api.example.com/v1
+LLM_API_KEY=your_api_key_here
+LLM_MODEL=your_model_name
+```
+
+说明：
+
+Notes:
+
+- 支持 OpenAI-compatible API
+- 未配置模型时，快捷观点仍可使用
+- 复杂需求需要先配置模型
+- API Key 只保存在本地 `.env`
+- 不要提交 `.env`
+
+English:
+
+- Any OpenAI-compatible API can be used
+- Quick views still work without an LLM
+- Complex prompts require an LLM
+- API keys stay in local `.env`
+- Do not commit `.env`
+
+## 安全边界 / Safety Boundary
+
+- 不连接券商交易 API
+- 不自动下单
+- 不保存券商账户权限
+- API Key 仅用于用户自己的大模型服务
+- 默认只监听 `127.0.0.1:8020`
+
+English:
+
+- No brokerage trading API
+- No automatic order placement
+- No brokerage account permissions
+- API keys are only for the user's own LLM provider
+- The server listens on `127.0.0.1:8020` by default
 
 ## License
 

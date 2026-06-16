@@ -84,7 +84,6 @@ def build_market_view(market: dict[str, Any], intent: dict[str, Any]) -> dict[st
         reasons.append("市场信号较均衡，策略需要优先控制最大亏损和流动性。")
 
     diagnostics = [
-        f"数据源：{market.get('data_source', 'unknown')}；当前 P0 使用公开数据源，可能存在延迟或字段缺失。",
         f"到期日：选择 {rows[0]['expiry_label'] if rows else expiry}，约 {rows[0]['days']:.1f} 天。",
     ]
     if atm_iv is not None:

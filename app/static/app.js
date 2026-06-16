@@ -188,7 +188,7 @@ function setupSegments() {
 async function loadSymbols() {
   const response = await fetch("/api/symbols");
   const data = await response.json();
-  $("symbolChips").innerHTML = data.symbols.slice(0, 30).map((symbol) => `<button class="chip${symbol === currentSymbol ? " active" : ""}" type="button" data-symbol="${symbol}">${symbol}</button>`).join("");
+  $("symbolChips").innerHTML = data.symbols.map((symbol) => `<button class="chip${symbol === currentSymbol ? " active" : ""}" type="button" data-symbol="${symbol}">${symbol}</button>`).join("");
   $("symbolChips").addEventListener("click", async (event) => {
     if (!(event.target instanceof HTMLButtonElement)) return;
     currentSymbol = event.target.dataset.symbol;
@@ -211,7 +211,6 @@ async function refreshSpot() {
     if (!response.ok) throw new Error(await errorMessage(response));
     const data = await response.json();
     $("spot").textContent = `${data.symbol} $${fmt(data.spot, 2)}`;
-    $("dataSource").textContent = data.data_source || "yfinance";
     if (!$("updatedAt").textContent || $("updatedAt").textContent === "尚未生成") {
       $("updatedAt").textContent = new Date(data.updated_at).toLocaleString();
     }
@@ -259,7 +258,6 @@ function render(data) {
   $("symbolInput").value = currentSymbol;
   $("symbolChips").querySelectorAll("button").forEach((button) => button.classList.toggle("active", button.dataset.symbol === currentSymbol));
   $("spot").textContent = `${currentSymbol} $${fmt(data.market_meta.spot, 2)}`;
-  $("dataSource").textContent = data.market_meta.data_source || "yfinance";
   $("updatedAt").textContent = new Date(data.market_meta.updated_at).toLocaleString();
   $("llmBadge").textContent = data.market_meta.llm_enabled ? "LLM解析" : "规则解析";
   renderIntent(data.intent);
